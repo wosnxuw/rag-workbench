@@ -1,0 +1,4 @@
+{
+  "Question": "How do I initialize a sample client in this fictional API?",
+  "OutputPath": "outputs/answer.txt"
+}

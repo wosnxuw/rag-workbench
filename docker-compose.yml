@@ -1,0 +1,76 @@
+services:
+  etcd:
+    restart: "no"
+    container_name: milvus-etcd
+    image: quay.io/coreos/etcd:v3.5.5
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    volumes:
+      - ${DOCKER_VOLUME_DIRECTORY:-.}/volumes/etcd:/etcd
+    # 下面这行不要改，因为这是容器内部通信
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  minio:
+    restart: "no"
+    container_name: milvus-minio
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    ports:
+      # 【修改点 1】: 只改冒号左边。主机用 19001，容器内部依然是 9001
+      - "19001:9001"
+      # 【修改点 2】: 只改冒号左边。主机用 19000，容器内部依然是 9000
+      - "19000:9000"
+    volumes:
+      - ${DOCKER_VOLUME_DIRECTORY:-.}/volumes/minio:/minio_data
+    # 下面这行不要改，MinIO 内部依然监听 9001
+    command: minio server /minio_data --console-address ":9001"
+    healthcheck:
+      # 下面这行不要改，健康检查在容器内部进行，必须用原始端口
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  standalone:
+    restart: "no"
+    container_name: milvus-standalone
+    image: milvusdb/milvus:v2.4.15
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+    - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      # 【关键点】: 这里绝对不要改！
+      # Milvus 在 Docker 网络内部找 "minio" 容器，必须用容器的原始端口 9000
+      MINIO_ADDRESS: minio:9000
+    volumes:
+      - ${DOCKER_VOLUME_DIRECTORY:-.}/volumes/milvus:/var/lib/milvus
+    healthcheck:
+      # 这里也不要改，容器内部自查
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    ports:
+      # 如果 19530 没冲突，建议保留。如果冲突，改成 "29530:19530"
+      - "19530:19530"
+      # 【修改点 3】: 只改冒号左边。主机用 19091，容器内部 9091
+      - "19091:9091"
+    depends_on:
+      - "etcd"
+      - "minio"
+
+networks:
+  default:
+    name: milvus
